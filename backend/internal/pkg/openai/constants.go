@@ -3,8 +3,10 @@ package openai
 
 import (
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 )
 
 // Model represents an OpenAI model
@@ -21,6 +23,9 @@ type Model struct {
 var DefaultModels = []Model{
 	{ID: "gpt-6-astra", Object: "model", Created: 1788480000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Astra"},
 	{ID: "gpt-6", Object: "model", Created: 1788480000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 (Astra)"},
+	{ID: "gpt-6.3-astra", Object: "model", Created: 1796947200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.3 Astra"},
+	{ID: "gpt-6.2-sol", Object: "model", Created: 1794873600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Sol"},
+	{ID: "gpt-6.2-astra", Object: "model", Created: 1794873600, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Astra"},
 	{ID: "gpt-6.1-sol", Object: "model", Created: 1790640000, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.1 Sol"},
 	// Created 照搬上游（1704067200 = 2024-01-01，疑似占位值），待上游修正后再同步。
 	{ID: "gpt-6.1-terra", Object: "model", Created: 1704067200, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.1 Terra"},
@@ -89,6 +94,42 @@ var instructionsGPT6Astra string
 //go:embed instructions_gpt6_1_sol.txt
 var instructionsGPT61Sol string
 
+// GPT-6.2 Sol / Astra 与 GPT-6.3 Astra 的官方 Codex 模型描述（同步自上游
+// Wei-Shaw/sub2api 6107cf174 / 41e965a28，取 upstream/main 上已对齐 openai/codex
+// rust-v0.172.0 / rust-v0.177.3 的版本）。fork 目前只用其中的
+// model_messages.instructions_template 作为 Codex base instructions。
+//
+//go:embed codex_gpt62_sol.json
+var CodexGPT62SolMetadata []byte
+
+//go:embed codex_gpt62_astra.json
+var CodexGPT62AstraMetadata []byte
+
+//go:embed codex_gpt63_astra.json
+var CodexGPT63AstraMetadata []byte
+
+// codexInstructionsTemplate returns the base prompt bundled in an official
+// Codex model descriptor. The descriptors are embedded at build time, so a parse
+// failure is a programming error.
+func codexInstructionsTemplate(descriptor []byte) string {
+	var metadata struct {
+		ModelMessages struct {
+			InstructionsTemplate string `json:"instructions_template"`
+		} `json:"model_messages"`
+	}
+	if err := json.Unmarshal(descriptor, &metadata); err != nil {
+		panic(err)
+	}
+	return metadata.ModelMessages.InstructionsTemplate
+}
+
+// 描述 JSON 有 70~100KB，CodexBaseInstructionsForModel 在请求路径上调用，解析结果只算一次。
+var (
+	instructionsGPT62Sol   = sync.OnceValue(func() string { return codexInstructionsTemplate(CodexGPT62SolMetadata) })
+	instructionsGPT62Astra = sync.OnceValue(func() string { return codexInstructionsTemplate(CodexGPT62AstraMetadata) })
+	instructionsGPT63Astra = sync.OnceValue(func() string { return codexInstructionsTemplate(CodexGPT63AstraMetadata) })
+)
+
 // latestCodexInstructions 返回当前已知最新版本的 Codex base instructions，
 // 若 GPT-5.5 prompt 意外为空则回退到 DefaultInstructions，保证非空。
 func latestCodexInstructions() string {
@@ -140,6 +181,8 @@ func CanonicalizeOpenAIModelAliasSpelling(model string) string {
 }
 
 // CodexBaseInstructionsForModel 按模型返回最匹配的真实 Codex base instructions：
+//   - gpt-6.3-astra（含 effort / compact / 日期后缀写法）→ GPT-6.3 Astra prompt
+//   - gpt-6.2-sol / gpt-6.2-astra（同上）→ GPT-6.2 prompt
 //   - gpt-6.1-sol（含 effort / compact / 日期后缀写法）→ GPT-6.1 Sol prompt
 //   - gpt-6 / gpt-6-astra（含供应商前缀与日期变体）→ GPT-6 Astra prompt
 //   - 含 "codex" 的模型（gpt-5-codex / gpt-5.x-codex / codex-max / spark 等）→ GPT-5-Codex prompt
@@ -152,6 +195,18 @@ func CanonicalizeOpenAIModelAliasSpelling(model string) string {
 func CodexBaseInstructionsForModel(model string) string {
 	canonical := CanonicalizeOpenAIModelAliasSpelling(model)
 	switch {
+	case GPT63ModelID(canonical) == "gpt-6.3-astra":
+		if v := instructionsGPT63Astra(); strings.TrimSpace(v) != "" {
+			return v
+		}
+	case GPT62ModelID(canonical) == "gpt-6.2-sol":
+		if v := instructionsGPT62Sol(); strings.TrimSpace(v) != "" {
+			return v
+		}
+	case GPT62ModelID(canonical) == "gpt-6.2-astra":
+		if v := instructionsGPT62Astra(); strings.TrimSpace(v) != "" {
+			return v
+		}
 	case IsGPT61SolModelSpelling(canonical):
 		if v := strings.TrimSpace(instructionsGPT61Sol); v != "" {
 			return instructionsGPT61Sol
@@ -206,6 +261,45 @@ func IsGPT6SolOrLunaModelSpelling(model string) bool {
 	return false
 }
 
+// gpt6ModelIDWithSuffixes 返回 canonical 命中的 bases 之一：等于基名，或「基名-<后缀>」，
+// 后缀为 effort / openai-compact / YYYY-MM-DD 日期快照。none/minimal 也认，
+// 以便请求校验能显式拒绝（而不是让它们落到别的模型的计价上）。
+func gpt6ModelIDWithSuffixes(model string, bases ...string) string {
+	canonical := CanonicalizeOpenAIModelAliasSpelling(model)
+	for _, base := range bases {
+		if canonical == base {
+			return base
+		}
+		suffix, ok := strings.CutPrefix(canonical, base+"-")
+		if !ok {
+			continue
+		}
+		switch suffix {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "openai-compact":
+			return base
+		}
+		if isDateSnapshotSuffix(suffix) {
+			return base
+		}
+	}
+	return ""
+}
+
+// GPT62ModelID 同步自上游 6107cf174：返回 gpt-6.2-sol / gpt-6.2-astra 的官方 ID，
+// 认供应商前缀、本地 effort/compact 后缀。与 GPT-6.1 Sol/Terra 一致，fork 额外认
+// YYYY-MM-DD 日期快照（网关 codexVersionModelPrefixes 会把它转发成同一个模型，
+// 计费必须按同一个模型走；上游此处不认日期）。-preview / -pro 等未知后缀不是 6.2。
+func GPT62ModelID(model string) string {
+	return gpt6ModelIDWithSuffixes(model, "gpt-6.2-sol", "gpt-6.2-astra")
+}
+
+// GPT63ModelID 同步自上游 41e965a28 / bbd68808c：返回 gpt-6.3-astra 的官方 ID，
+// 认供应商前缀、日期快照与本地 effort/compact 后缀。Codex CLI 的 ultra / persistent
+// 是客户端 UI 别名，不属于原生 API 的模型/effort 写法，故不认。
+func GPT63ModelID(model string) string {
+	return gpt6ModelIDWithSuffixes(model, "gpt-6.3-astra")
+}
+
 // IsGPT61SolModelSpelling recognizes gpt-6.1-sol and its local effort/compact
 // and date snapshot spellings, with the same provider-prefix and separator
 // tolerance as IsGPT6SolOrLunaModelSpelling. none/minimal suffixes are still
@@ -254,10 +348,44 @@ func IsGPT61TerraModelSpelling(model string) bool {
 }
 
 // RequiresResponsesForToolCalls reports whether the model must use the
-// Responses API for tool calls (GPT-6.1 Sol / Terra); Chat Completions-only
-// accounts must reject tool requests for them.
+// Responses API for tool calls (GPT-6.1 Sol / Terra, GPT-6.2, GPT-6.3); Chat
+// Completions-only accounts must reject tool requests for them.
 func RequiresResponsesForToolCalls(model string) bool {
-	return IsGPT61SolModelSpelling(model) || IsGPT61TerraModelSpelling(model)
+	return GPT63ModelID(model) != "" || GPT62ModelID(model) != "" || IsGPT61SolModelSpelling(model) || IsGPT61TerraModelSpelling(model)
+}
+
+// ValidateGPT61ReasoningEffort 汇总「不支持关闭推理」的 GPT-6.x 模型的 effort 校验：
+// GPT-6.1 Sol、GPT-6.2 Sol/Astra、GPT-6.3 Astra 只支持 low/medium/high/xhigh/max。
+// GPT-6.1 Terra 支持 none，不在此列。
+func ValidateGPT61ReasoningEffort(model, effort string) error {
+	if err := ValidateGPT63ReasoningEffort(model, effort); err != nil {
+		return err
+	}
+	if err := ValidateGPT62ReasoningEffort(model, effort); err != nil {
+		return err
+	}
+	return ValidateGPT61SolReasoningEffort(model, effort)
+}
+
+// ValidateGPT62ReasoningEffort rejects disabled and minimal reasoning on GPT-6.2.
+func ValidateGPT62ReasoningEffort(model, effort string) error {
+	return validateGPT6NoDisabledReasoning(GPT62ModelID(model), effort)
+}
+
+// ValidateGPT63ReasoningEffort rejects disabled and minimal reasoning on GPT-6.3.
+func ValidateGPT63ReasoningEffort(model, effort string) error {
+	return validateGPT6NoDisabledReasoning(GPT63ModelID(model), effort)
+}
+
+func validateGPT6NoDisabledReasoning(base, effort string) error {
+	if base == "" {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "minimal":
+		return fmt.Errorf("%s does not support reasoning effort %q; use low, medium, high, xhigh or max", base, effort)
+	}
+	return nil
 }
 
 // ValidateGPT61SolReasoningEffort rejects disabled reasoning for GPT-6.1 Sol,

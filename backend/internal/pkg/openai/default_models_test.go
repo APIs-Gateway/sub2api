@@ -9,6 +9,9 @@ func TestDefaultModelsIncludeNewestFlagshipSeriesFirst(t *testing.T) {
 	}{
 		{id: "gpt-6-astra", displayName: "GPT-6 Astra"},
 		{id: "gpt-6", displayName: "GPT-6 (Astra)"},
+		{id: "gpt-6.3-astra", displayName: "GPT-6.3 Astra"},
+		{id: "gpt-6.2-sol", displayName: "GPT-6.2 Sol"},
+		{id: "gpt-6.2-astra", displayName: "GPT-6.2 Astra"},
 		{id: "gpt-6.1-sol", displayName: "GPT-6.1 Sol"},
 		{id: "gpt-6.1-terra", displayName: "GPT-6.1 Terra"},
 		{id: "gpt-6-sol", displayName: "GPT-6 Sol"},

@@ -16,8 +16,9 @@ func shouldAutoInjectPromptCacheKeyForCompat(model string) bool {
 	trimmed := strings.TrimSpace(strings.ToLower(model))
 	canonical := canonicalizeOpenAIModelAliasSpelling(trimmed)
 	// GPT-6 is the public alias for Astra; GPT-6 Sol/Luna share the same
-	// Responses cache identity contract. Unknown GPT-6 spellings stay excluded.
-	if canonical == "gpt-6" || canonical == "gpt-6-astra" || openai.IsGPT6SolOrLunaModelSpelling(canonical) || openai.IsGPT61SolModelSpelling(canonical) || openai.IsGPT61TerraModelSpelling(canonical) {
+	// Responses cache identity contract; so do GPT-6.2 / GPT-6.3 (上游 6107cf174 / 41e965a28).
+	// Unknown GPT-6 spellings stay excluded.
+	if openAIGPT62Or63BaseModel(canonical) != "" || canonical == "gpt-6" || canonical == "gpt-6-astra" || openai.IsGPT6SolOrLunaModelSpelling(canonical) || openai.IsGPT61SolModelSpelling(canonical) || openai.IsGPT61TerraModelSpelling(canonical) {
 		return true
 	}
 	// 仅对 Responses 兼容路径支持的 GPT-5 族开启自动注入，避免 normalizeCodexModel
