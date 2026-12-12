@@ -10,6 +10,9 @@ import (
 )
 
 func NormalizeOpenAICompatRequestedModel(model string) string {
+	if base := openAIGPT62Or63BaseModel(model); base != "" {
+		return base
+	}
 	if openai.IsGPT61TerraModelSpelling(model) {
 		return "gpt-6.1-terra"
 	}
@@ -31,6 +34,24 @@ func NormalizeOpenAICompatRequestedModel(model string) string {
 func applyOpenAICompatModelNormalization(req *apicompat.AnthropicRequest) {
 	if req == nil {
 		return
+	}
+
+	// GPT-6.2 / GPT-6.3（同步自上游 6107cf174 / 41e965a28）：与 6.1 Sol 一样原样保留
+	// effort 后缀（含 max / none / minimal），none/minimal 留给下游校验拒绝。
+	if base := openAIGPT62Or63BaseModel(req.Model); base != "" {
+		canonical := openai.CanonicalizeOpenAIModelAliasSpelling(req.Model)
+		effort, _ := strings.CutPrefix(canonical, base+"-")
+		switch effort {
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+			req.Model = base
+			if req.OutputConfig == nil {
+				req.OutputConfig = &apicompat.AnthropicOutputConfig{}
+			}
+			if req.OutputConfig.Effort == "" {
+				req.OutputConfig.Effort = effort
+			}
+			return
+		}
 	}
 
 	// GPT-6.1 Terra（同步自上游 342366742）：effort 后缀同样原样保留为
@@ -170,31 +191,32 @@ func openAICompatAnthropicReasoningEffort(req *apicompat.AnthropicRequest, upstr
 
 // validateGPT61SolCompatRequest runs after model mapping on the compatibility
 // paths, before conversion can discard an explicit none/minimal effort or a
-// disabled thinking block that GPT-6.1 Sol does not support.
+// disabled thinking block that GPT-6.1 Sol, GPT-6.2 and GPT-6.3 do not support
+// （6.2 / 6.3 同步自上游 6107cf174 / 41e965a28，沿用本函数名以免改动所有调用点）。
 func validateGPT61SolCompatRequest(body []byte, model string) error {
-	if !openai.IsGPT61SolModelSpelling(model) {
+	if !openai.IsGPT61SolModelSpelling(model) && openAIGPT62Or63BaseModel(model) == "" {
 		return nil
 	}
 	for _, path := range []string{"reasoning.effort", "reasoning_effort", "output_config.effort"} {
-		if err := openai.ValidateGPT61SolReasoningEffort(model, gjson.GetBytes(body, path).String()); err != nil {
+		if err := openai.ValidateGPT61ReasoningEffort(model, gjson.GetBytes(body, path).String()); err != nil {
 			return err
 		}
 	}
 	if gjson.GetBytes(body, "thinking.type").String() == "disabled" {
-		return openai.ValidateGPT61SolReasoningEffort(model, "none")
+		return openai.ValidateGPT61ReasoningEffort(model, "none")
 	}
 	requestedModel := strings.ToLower(strings.TrimSpace(gjson.GetBytes(body, "model").String()))
 	for _, effort := range []string{"none", "minimal"} {
 		if strings.HasSuffix(requestedModel, "-"+effort) {
-			return openai.ValidateGPT61SolReasoningEffort(model, effort)
+			return openai.ValidateGPT61ReasoningEffort(model, effort)
 		}
 	}
 	return nil
 }
 
-// errResponsesRequiredForTools is returned when a GPT-6.1 Sol / Terra request
-// with tools would be served through a Chat Completions-only account. The
-// message carries the canonical model name (gpt-6.1-sol / gpt-6.1-terra).
+// errResponsesRequiredForTools is returned when a GPT-6.1 Sol / Terra, GPT-6.2
+// or GPT-6.3 request with tools would be served through a Chat Completions-only
+// account. The message carries the canonical model name (gpt-6.1-sol / gpt-6.2-astra ...).
 func errResponsesRequiredForTools(model string) error {
 	return fmt.Errorf("%s requires Responses for tool calls; this account only supports Chat Completions", normalizeKnownOpenAICodexModel(model))
 }

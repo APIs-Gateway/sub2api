@@ -62,6 +62,8 @@ func openAIModelFamily(model string) string {
 		return ""
 	}
 	switch {
+	case openAIGPT62Or63BaseModel(canonical) != "":
+		return openAIGPT62Or63BaseModel(canonical)
 	case openai.IsGPT61TerraModelSpelling(canonical):
 		return "gpt-6.1-terra"
 	case openai.IsGPT61SolModelSpelling(canonical):

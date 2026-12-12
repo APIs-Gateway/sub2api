@@ -14,7 +14,7 @@ import (
 // Chat Completions intermediary round-trip (e.g. thinking, cache_control,
 // structured system prompts).
 func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
-	if err := openai.ValidateGPT61SolReasoningEffort(req.Model, anthropicReasoningEffort(req)); err != nil {
+	if err := openai.ValidateGPT61ReasoningEffort(req.Model, anthropicReasoningEffort(req)); err != nil {
 		return nil, err
 	}
 	input, err := convertAnthropicToResponsesInput(req.System, req.Messages)
@@ -63,9 +63,10 @@ func AnthropicToResponses(req *AnthropicRequest) (*ResponsesRequest, error) {
 
 	// An explicit thinking disable takes precedence over output_config.effort.
 	effort := anthropicReasoningEffort(req)
-	// GPT-6.1 Sol / Terra 原生支持 max：不要把 output_config.effort=max 降成 xhigh
-	// （同步自上游 342366742）。thinking 明确关闭（effort=none）时仍以 none 为准。
-	if (openai.IsGPT61SolModelSpelling(req.Model) || openai.IsGPT61TerraModelSpelling(req.Model)) &&
+	// GPT-6.1 Sol / Terra、GPT-6.2、GPT-6.3 原生支持 max：不要把 output_config.effort=max 降成 xhigh
+	// （同步自上游 342366742 / 6107cf174 / 41e965a28）。thinking 明确关闭（effort=none）时仍以 none 为准。
+	if (openai.GPT63ModelID(req.Model) != "" || openai.GPT62ModelID(req.Model) != "" ||
+		openai.IsGPT61SolModelSpelling(req.Model) || openai.IsGPT61TerraModelSpelling(req.Model)) &&
 		req.OutputConfig != nil && req.OutputConfig.Effort == "max" && effort != "none" {
 		effort = "max"
 	}

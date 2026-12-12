@@ -93,6 +93,11 @@ func (s *OpenAIGatewayService) forwardAnthropicViaRawChatCompletions(
 	if clientStream {
 		chatReq.StreamOptions = &apicompat.ChatStreamOptions{IncludeUsage: true}
 	}
+	// GPT-6.2 / GPT-6.3 推理时拒绝采样参数（同步自上游 6107cf174 / 41e965a28 / bbd68808c）。
+	if openAIGPT62Or63BaseModel(upstreamModel) != "" {
+		chatReq.Temperature = nil
+		chatReq.TopP = nil
+	}
 
 	// extractOpenAIReasoningEffortFromBody also recognizes fork-only raw-body
 	// shapes (e.g. a top-level reasoning_effort field on an otherwise

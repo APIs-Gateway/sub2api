@@ -687,7 +687,16 @@ function generateOpenCodeConfig(platform: string, baseUrl: string, apiKey: strin
       }
     }
   }
+  // GPT-6.2 / GPT-6.3 与 GPT-6.1 Sol 同一档位：不支持 none（同步自上游 6107cf174 / 41e965a28）。
+  const solAstraOptions = {
+    limit: { context: 1050000, output: 128000 },
+    options: { store: false },
+    variants: { low: {}, medium: {}, high: {}, xhigh: {}, max: {} }
+  }
   const openaiModels = {
+    'gpt-6.3-astra': { name: 'GPT-6.3 Astra', ...solAstraOptions },
+    'gpt-6.2-sol': { name: 'GPT-6.2 Sol', ...solAstraOptions },
+    'gpt-6.2-astra': { name: 'GPT-6.2 Astra', ...solAstraOptions },
     'gpt-6': {
       name: 'GPT-6 (Astra)',
       limit: {

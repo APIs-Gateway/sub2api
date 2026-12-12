@@ -538,6 +538,29 @@ func (s *BillingService) initFallbackPricing() {
 		LongContextInputMultiplier:         2,
 		LongContextOutputMultiplier:        1.5,
 	}
+	// GPT-6.2 Sol（同步自上游 6107cf174）：静态 token 价与 GPT-6.1 Sol 相同
+	// （2 / 10 / cache write 2.5 / cache read 0.1，USD per 1M）。用值拷贝而不是共享指针，
+	// 避免后续对某一个型号的价格策略改动牵连另一个。
+	gpt62Sol := *s.fallbackPrices["gpt-6.1-sol"]
+	s.fallbackPrices["gpt-6.2-sol"] = &gpt62Sol
+	// GPT-6.2 Astra（同步自上游 6107cf174）：输入 8 / 输出 40 / cache write 10 / cache read 0.4
+	// 美元每百万 token；priority 为 2 倍；>272K 输入 2 倍、输出 1.5 倍。
+	s.fallbackPrices["gpt-6.2-astra"] = &ModelPricing{
+		InputPricePerToken:                 8e-6,
+		InputPricePerTokenPriority:         16e-6,
+		OutputPricePerToken:                40e-6,
+		OutputPricePerTokenPriority:        80e-6,
+		CacheCreationPricePerToken:         10e-6,
+		CacheCreationPricePerTokenPriority: 20e-6,
+		CacheReadPricePerToken:             0.4e-6,
+		CacheReadPricePerTokenPriority:     0.8e-6,
+		LongContextInputThreshold:          272_000,
+		LongContextInputMultiplier:         2,
+		LongContextOutputMultiplier:        1.5,
+	}
+	// GPT-6.3 Astra（同步自上游 41e965a28）：静态 token 价与 GPT-6.2 Astra 相同（$8 / $40 每百万）。
+	gpt63Astra := *s.fallbackPrices["gpt-6.2-astra"]
+	s.fallbackPrices["gpt-6.3-astra"] = &gpt63Astra
 	s.fallbackPrices["gpt-6-luna"] = &ModelPricing{
 		InputPricePerToken:                 0.1e-6,
 		InputPricePerTokenPriority:         0.2e-6,
@@ -1061,7 +1084,7 @@ func (s *BillingService) getFallbackPricing(model string) *ModelPricing {
 	// OpenAI（GPT-5 / Codex 族）：仅匹配已知型号，避免未知 OpenAI 型号误计价。
 	if normalized := normalizeKnownOpenAICodexModel(modelLower); normalized != "" {
 		switch normalized {
-		case "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna":
+		case "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-sol", "gpt-6-luna":
 			return s.fallbackPrices[normalized]
 		case "gpt-6-astra":
 			return s.fallbackPrices["gpt-6-astra"]

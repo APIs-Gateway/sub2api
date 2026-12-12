@@ -322,6 +322,18 @@ describe('UseKeyModal', () => {
       expect(parsed.provider.openai.models[model].variants).toHaveProperty('none')
       expect(parsed.provider.openai.models[model].variants).toHaveProperty('max')
     }
+    for (const model of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra']) {
+      const variants = parsed.provider.openai.models[model].variants
+      expect(variants).not.toHaveProperty('none')
+      expect(variants).not.toHaveProperty('minimal')
+      expect(variants).not.toHaveProperty('ultra')
+      expect(variants).not.toHaveProperty('persistent')
+      expect(variants.max).toEqual({})
+      expect(parsed.provider.openai.models[model].limit).toEqual({ context: 1050000, output: 128000 })
+    }
+    expect(parsed.provider.openai.models['gpt-6.3-astra'].name).toBe('GPT-6.3 Astra')
+    expect(parsed.provider.openai.models['gpt-6.2-sol'].name).toBe('GPT-6.2 Sol')
+    expect(parsed.provider.openai.models['gpt-6.2-astra'].name).toBe('GPT-6.2 Astra')
     expect(parsed.provider.openai.models['gpt-6.1-terra']).toEqual({
       name: 'GPT-6.1 Terra',
       limit: { context: 1050000, output: 128000 },

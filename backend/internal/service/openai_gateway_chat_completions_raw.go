@@ -117,6 +117,16 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsFromStart(
 		upstreamBody = normalizedBody
 	}
 
+	// GPT-6.2 / GPT-6.3 推理时拒绝采样参数；直转 Chat 不经过 Responses 转换，这里显式清理
+	// （同步自上游 bbd68808c）。
+	if openAIGPT62Or63BaseModel(upstreamModel) != "" {
+		normalized, _, samplingErr := normalizeGPT6ResponsesSampling(upstreamBody, upstreamModel)
+		if samplingErr != nil {
+			return nil, samplingErr
+		}
+		upstreamBody = normalized
+	}
+
 	// 4. Apply OpenAI fast policy on the CC body
 	updatedBody, policyErr := s.applyOpenAIFastPolicyToBody(ctx, account, upstreamModel, upstreamBody)
 	if policyErr != nil {

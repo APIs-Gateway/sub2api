@@ -42,6 +42,9 @@ func normalizeKnownOpenAICodexModel(model string) string {
 
 	// GPT-6.1 Sol / GPT-6 Sol/Luna 必须先于下面的 Contains 族匹配，且只认官方 ID 与已知
 	// effort/compact 后缀，避免 gpt-6-solitude 之类未知型号被误归族。
+	if base := openAIGPT62Or63BaseModel(normalized); base != "" {
+		return base
+	}
 	if openai.IsGPT61TerraModelSpelling(normalized) {
 		return "gpt-6.1-terra"
 	}
@@ -106,9 +109,18 @@ func isOpenAIGPT6AstraModel(model string) bool {
 	return normalized == "gpt-6" || normalized == "gpt-6-astra"
 }
 
-// isOpenAIGPT6Model 判断是否 GPT-6 家族（Astra 及其裸别名 gpt-6、Sol、Luna、6.1 Sol、6.1 Terra）。
+// openAIGPT62Or63BaseModel 返回 GPT-6.2 / GPT-6.3 的官方基名（gpt-6.2-sol / gpt-6.2-astra /
+// gpt-6.3-astra），不是这几个型号时返回空串。认供应商前缀、effort/compact 后缀和日期快照。
+func openAIGPT62Or63BaseModel(model string) string {
+	if base := openai.GPT63ModelID(model); base != "" {
+		return base
+	}
+	return openai.GPT62ModelID(model)
+}
+
+// isOpenAIGPT6Model 判断是否 GPT-6 家族（Astra 及其裸别名 gpt-6、Sol、Luna、6.1 Sol、6.1 Terra、6.2、6.3 Astra）。
 func isOpenAIGPT6Model(model string) bool {
-	return isOpenAIGPT6AstraModel(model) || openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model)
+	return openAIGPT62Or63BaseModel(model) != "" || isOpenAIGPT6AstraModel(model) || openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model)
 }
 
 func appendUsageBillingModelCandidate(candidates []string, seen map[string]struct{}, model string) []string {
@@ -157,11 +169,12 @@ func firstUsageBillingModel(candidates []string) string {
 	return ""
 }
 
-// normalizeGPT6ResponsesSampling removes parameters GPT-6 Sol/Luna and GPT-6.1
-// Sol reject while reasoning (temperature, top_p, top_logprobs, logprobs and the
-// message.output_text.logprobs include). reasoning.effort=none keeps them.
+// normalizeGPT6ResponsesSampling removes parameters GPT-6 Sol/Luna, GPT-6.1
+// Sol, GPT-6.2 and GPT-6.3 reject while reasoning (temperature, top_p,
+// top_logprobs, logprobs and the message.output_text.logprobs include).
+// reasoning.effort=none keeps them.
 func normalizeGPT6ResponsesSampling(body []byte, model string) ([]byte, bool, error) {
-	if (!openai.IsGPT6SolOrLunaModelSpelling(model) && !openai.IsGPT61SolModelSpelling(model)) || gjson.GetBytes(body, "reasoning.effort").String() == "none" {
+	if (!openai.IsGPT6SolOrLunaModelSpelling(model) && !openai.IsGPT61SolModelSpelling(model) && openAIGPT62Or63BaseModel(model) == "") || gjson.GetBytes(body, "reasoning.effort").String() == "none" {
 		return body, false, nil
 	}
 	out := body

@@ -145,6 +145,26 @@ var (
 		Mode:                                "chat",
 		SupportsPromptCaching:               true,
 	}
+	// GPT-6.2 Astra / GPT-6.3 Astra（同步自上游 6107cf174 / 41e965a28）：8 / 40 / cache write 10 /
+	// cache read 0.4（USD per 1M），priority 2 倍；两个型号静态 token 价相同。
+	// GPT-6.2 Sol 与 GPT-6.1 Sol 同价，直接复用 openAIGPT61SolFallbackPricing。
+	openAIGPT62AstraFallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken:                   8e-06,
+		InputCostPerTokenPriority:           1.6e-05,
+		OutputCostPerToken:                  4e-05,
+		OutputCostPerTokenPriority:          8e-05,
+		CacheCreationInputTokenCost:         1e-05,
+		CacheCreationInputTokenCostPriority: 2e-05,
+		CacheReadInputTokenCost:             4e-07,
+		CacheReadInputTokenCostPriority:     8e-07,
+		LongContextInputTokenThreshold:      272_000,
+		LongContextInputCostMultiplier:      2,
+		LongContextOutputCostMultiplier:     1.5,
+		SupportsServiceTier:                 true,
+		LiteLLMProvider:                     "openai",
+		Mode:                                "chat",
+		SupportsPromptCaching:               true,
+	}
 	openAIGPT6LunaFallbackPricing = &LiteLLMModelPricing{
 		InputCostPerToken:                   1e-07,
 		InputCostPerTokenPriority:           2e-07,
@@ -1201,7 +1221,7 @@ func normalizeModelNameForPricing(model string) string {
 		}
 		// gpt-6-sol-max / gpt-6-luna-openai-compact / gpt-6.1-sol-max 等本地后缀写法归一到官方 ID，
 		// 让目录里的 gpt-6-sol / gpt-6-luna / gpt-6.1-sol 条目（含自定义覆盖）优先命中。
-		if openai.IsGPT6SolOrLunaModelSpelling(canonical) || openai.IsGPT61SolModelSpelling(canonical) || openai.IsGPT61TerraModelSpelling(canonical) {
+		if openai.IsGPT6SolOrLunaModelSpelling(canonical) || openai.IsGPT61SolModelSpelling(canonical) || openai.IsGPT61TerraModelSpelling(canonical) || openAIGPT62Or63BaseModel(canonical) != "" {
 			return normalizeKnownOpenAICodexModel(canonical)
 		}
 		// Mirror normalizeKnownOpenAICodexModel's bare "gpt-5.6" -> "gpt-5.6-sol"
@@ -1397,8 +1417,17 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		}
 	}
 
-	// GPT-6.1 Terra / GPT-6.1 Sol / GPT-6 Sol / Luna 必须在基础版本号回退之前处理：generateOpenAIModelVariants
+	// GPT-6.3 / GPT-6.2 / GPT-6.1 Terra / GPT-6.1 Sol / GPT-6 Sol / Luna 必须在基础版本号回退之前处理：generateOpenAIModelVariants
 	// 会把 gpt-6-sol 截成 gpt-6，从而错误命中 Astra（gpt-6 别名）的价格。
+	if base := openAIGPT62Or63BaseModel(model); base != "" {
+		if pricing, ok := s.pricingData[base]; ok {
+			return pricing
+		}
+		if base == "gpt-6.2-sol" {
+			return openAIGPT61SolFallbackPricing // 与 GPT-6.1 Sol 静态 token 价相同
+		}
+		return openAIGPT62AstraFallbackPricing // 6.2 / 6.3 Astra 同价
+	}
 	if openai.IsGPT61TerraModelSpelling(model) {
 		if pricing, ok := s.pricingData["gpt-6.1-terra"]; ok {
 			return pricing
